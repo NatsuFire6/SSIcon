@@ -1,5 +1,7 @@
+
 #include <windows.h>
 #include <string>
+#include <fstream>
 
 // ============================================================
 // CONFIGURATION
@@ -7,8 +9,8 @@
 
 constexpr int HOTKEY_ID = 1;
 
-constexpr UINT HOTKEY_MODIFIERS = MOD_CONTROL | MOD_ALT;
-constexpr UINT HOTKEY_KEY = 'D';
+constexpr UINT DEFAULT_HOTKEY_MODIFIERS = MOD_CONTROL | MOD_ALT;
+constexpr UINT DEFAULT_HOTKEY_KEY = 'D';
 
 constexpr wchar_t MUTEX_NAME[] =
     L"ToggleDesktopIcons_SingleInstance_Mutex";
@@ -19,6 +21,23 @@ constexpr wchar_t WINDOW_CLASS_NAME[] =
 constexpr wchar_t TOGGLE_MESSAGE_NAME[] =
     L"ToggleDesktopIcons_ToggleMessage";
 
+constexpr wchar_t CONFIG_FILE_NAME[] =
+    L"ToggleDesktopIcons.ini";
+
+// ============================================================
+// VARIABLES GLOBALES
+// ============================================================
+
+HANDLE g_mutex = nullptr;
+
+HWND g_status = nullptr;
+
+UINT g_toggleMessage = 0;
+
+UINT g_currentModifiers = DEFAULT_HOTKEY_MODIFIERS;
+UINT g_currentKey = DEFAULT_HOTKEY_KEY;
+
+bool g_hotkeyRegistered = false;
 
 // ============================================================
 // RECHERCHE DES ICÔNES DU BUREAU
@@ -26,11 +45,7 @@ constexpr wchar_t TOGGLE_MESSAGE_NAME[] =
 
 HWND FindDesktopIcons()
 {
-    // Première méthode : Progman
-    HWND progman = FindWindowW(
-        L"Progman",
-        nullptr
-    );
+    HWND progman = FindWindowW(L"Progman", nullptr);
 
     if (progman)
     {
@@ -45,8 +60,6 @@ HWND FindDesktopIcons()
             return shellView;
     }
 
-
-    // Deuxième méthode : WorkerW
     HWND workerW = nullptr;
 
     while ((workerW = FindWindowExW(
@@ -69,7 +82,6 @@ HWND FindDesktopIcons()
     return nullptr;
 }
 
-
 // ============================================================
 // BASCULER L'AFFICHAGE DES ICÔNES
 // ============================================================
@@ -89,20 +101,205 @@ void ToggleDesktopIcons()
     );
 }
 
-
 // ============================================================
-// MESSAGE DE BASCULEMENT
+// FICHIER DE CONFIGURATION
 // ============================================================
 
-UINT GetToggleMessage()
+std::wstring GetConfigPath()
 {
-    static UINT message = RegisterWindowMessageW(
-        TOGGLE_MESSAGE_NAME
+    wchar_t appData[MAX_PATH]{};
+
+    DWORD size = GetEnvironmentVariableW(
+        L"APPDATA",
+        appData,
+        MAX_PATH
     );
 
-    return message;
+    if (size == 0 || size >= MAX_PATH)
+        return L"";
+
+    return std::wstring(appData)
+        + L"\\"
+        + CONFIG_FILE_NAME;
 }
 
+bool LoadHotkey(UINT& modifiers, UINT& key)
+{
+    const std::wstring path = GetConfigPath();
+
+    if (path.empty())
+        return false;
+
+    std::wifstream file(path.c_str());
+
+    if (!file.is_open())
+        return false;
+
+    unsigned int savedModifiers = 0;
+    unsigned int savedKey = 0;
+
+    if (!(file >> savedModifiers >> savedKey))
+        return false;
+
+    constexpr UINT allowedModifiers =
+        MOD_ALT | MOD_CONTROL | MOD_SHIFT | MOD_WIN;
+
+    if (savedKey == 0 || savedKey > 0xFF)
+        return false;
+
+    if ((savedModifiers & ~allowedModifiers) != 0)
+        return false;
+
+    if (savedModifiers == 0)
+        return false;
+
+    modifiers = savedModifiers;
+    key = savedKey;
+
+    return true;
+}
+
+bool SaveHotkey(UINT modifiers, UINT key)
+{
+    const std::wstring path = GetConfigPath();
+
+    if (path.empty())
+        return false;
+
+    std::wofstream file(path.c_str(), std::ios::trunc);
+
+    if (!file.is_open())
+        return false;
+
+    file << modifiers << L'\n';
+    file << key << L'\n';
+
+    file.close();
+
+    return !file.fail();
+}
+
+// ============================================================
+// ENREGISTREMENT DU RACCOURCI
+// ============================================================
+
+bool RegisterDesktopHotkey(
+    HWND hwnd,
+    UINT modifiers,
+    UINT key)
+{
+    if (!RegisterHotKey(
+        hwnd,
+        HOTKEY_ID,
+        modifiers | MOD_NOREPEAT,
+        key))
+    {
+        return false;
+    }
+
+    g_currentModifiers = modifiers;
+    g_currentKey = key;
+    g_hotkeyRegistered = true;
+
+    return true;
+}
+
+// ============================================================
+// FENÊTRE DE CONFIGURATION
+// ============================================================
+
+void SetConfigurationText(const wchar_t* text)
+{
+    if (g_status)
+        SetWindowTextW(g_status, text);
+}
+
+bool IsModifierKey(UINT key)
+{
+    return key == VK_SHIFT
+        || key == VK_CONTROL
+        || key == VK_MENU
+        || key == VK_LSHIFT
+        || key == VK_RSHIFT
+        || key == VK_LCONTROL
+        || key == VK_RCONTROL
+        || key == VK_LMENU
+        || key == VK_RMENU
+        || key == VK_LWIN
+        || key == VK_RWIN;
+}
+
+UINT GetPressedModifiers()
+{
+    UINT modifiers = 0;
+
+    if (GetKeyState(VK_CONTROL) & 0x8000)
+        modifiers |= MOD_CONTROL;
+
+    if (GetKeyState(VK_MENU) & 0x8000)
+        modifiers |= MOD_ALT;
+
+    if (GetKeyState(VK_SHIFT) & 0x8000)
+        modifiers |= MOD_SHIFT;
+
+    if ((GetKeyState(VK_LWIN) & 0x8000)
+        || (GetKeyState(VK_RWIN) & 0x8000))
+    {
+        modifiers |= MOD_WIN;
+    }
+
+    return modifiers;
+}
+
+void TryRegisterNewHotkey(HWND hwnd, UINT key)
+{
+    if (IsModifierKey(key))
+        return;
+
+    UINT modifiers = GetPressedModifiers();
+
+    if (modifiers == 0)
+    {
+        SetConfigurationText(
+            L"Tu dois utiliser au moins une touche modificatrice : "
+            L"Ctrl, Alt, Shift ou Windows.\n"
+            L"Maintiens-la et appuie sur une autre touche."
+        );
+
+        return;
+    }
+
+    if (!RegisterDesktopHotkey(hwnd, modifiers, key))
+    {
+        SetConfigurationText(
+            L"Impossible d'enregistrer ce raccourci.\n"
+            L"Il est peut-etre deja utilise. Essaie une autre combinaison."
+        );
+
+        return;
+    }
+
+    // Sauvegarder le raccourci pour les prochains démarrages.
+    if (!SaveHotkey(modifiers, key))
+    {
+        UnregisterHotKey(hwnd, HOTKEY_ID);
+        g_hotkeyRegistered = false;
+
+        SetConfigurationText(
+            L"Impossible de sauvegarder le raccourci.\n"
+            L"Verifie les droits d'acces au dossier AppData."
+        );
+
+        return;
+    }
+
+    SetConfigurationText(
+        L"Raccourci enregistre avec succes !"
+    );
+
+    // La fenêtre n'est plus nécessaire.
+    ShowWindow(hwnd, SW_HIDE);
+}
 
 // ============================================================
 // PROCÉDURE DE FENÊTRE
@@ -115,48 +312,102 @@ LRESULT CALLBACK WindowProc(
     LPARAM lParam)
 {
     // --------------------------------------------------------
-    // Raccourci clavier
+    // Création des éléments de la fenêtre
+    // --------------------------------------------------------
+
+    if (message == WM_CREATE)
+    {
+        g_status = CreateWindowExW(
+            0,
+            L"STATIC",
+            L"",
+            WS_CHILD | WS_VISIBLE | SS_LEFT,
+            20,
+            20,
+            440,
+            100,
+            hwnd,
+            nullptr,
+            GetModuleHandleW(nullptr),
+            nullptr
+        );
+
+        return 0;
+    }
+
+    // --------------------------------------------------------
+    // Raccourci clavier enregistré
     // --------------------------------------------------------
 
     if (message == WM_HOTKEY)
     {
-        if (wParam == HOTKEY_ID)
-        {
+        if (wParam == HOTKEY_ID && g_hotkeyRegistered)
             ToggleDesktopIcons();
-        }
 
         return 0;
     }
 
-
     // --------------------------------------------------------
-    // Demande de basculement provenant d'une autre instance
+    // Demande provenant d'une seconde instance
     // --------------------------------------------------------
 
-    if (message == GetToggleMessage())
+    if (g_toggleMessage != 0 && message == g_toggleMessage)
     {
-        ToggleDesktopIcons();
+        // Ne basculer que si le raccourci est réellement actif.
+        if (g_hotkeyRegistered)
+            ToggleDesktopIcons();
 
         return 0;
     }
 
+    // --------------------------------------------------------
+    // Capture d'un nouveau raccourci
+    // --------------------------------------------------------
+
+    if (message == WM_KEYDOWN || message == WM_SYSKEYDOWN)
+    {
+        if (!g_hotkeyRegistered)
+        {
+            // Ignorer les répétitions automatiques.
+            if ((lParam & (1LL << 30)) == 0)
+            {
+                if (wParam == VK_ESCAPE)
+                {
+                    DestroyWindow(hwnd);
+                    return 0;
+                }
+
+                TryRegisterNewHotkey(
+                    hwnd,
+                    static_cast<UINT>(wParam)
+                );
+            }
+
+            return 0;
+        }
+    }
 
     // --------------------------------------------------------
     // Fermeture
     // --------------------------------------------------------
 
-    if (message == WM_DESTROY)
+    if (message == WM_CLOSE)
     {
-        UnregisterHotKey(
-            hwnd,
-            HOTKEY_ID
-        );
-
-        PostQuitMessage(0);
-
+        DestroyWindow(hwnd);
         return 0;
     }
 
+    if (message == WM_DESTROY)
+    {
+        if (g_hotkeyRegistered)
+        {
+            UnregisterHotKey(hwnd, HOTKEY_ID);
+            g_hotkeyRegistered = false;
+        }
+
+        PostQuitMessage(0);
+        return 0;
+    }
 
     return DefWindowProcW(
         hwnd,
@@ -165,40 +416,6 @@ LRESULT CALLBACK WindowProc(
         lParam
     );
 }
-
-
-// ============================================================
-// VÉRIFIE SI --startup EST PRÉSENT
-// ============================================================
-
-bool IsStartupMode()
-{
-    int argc = 0;
-
-    LPWSTR* argv = CommandLineToArgvW(
-        GetCommandLineW(),
-        &argc
-    );
-
-    if (!argv)
-        return false;
-
-    bool startup = false;
-
-    for (int i = 1; i < argc; ++i)
-    {
-        if (std::wstring(argv[i]) == L"--startup")
-        {
-            startup = true;
-            break;
-        }
-    }
-
-    LocalFree(argv);
-
-    return startup;
-}
-
 
 // ============================================================
 // POINT D'ENTRÉE
@@ -210,66 +427,78 @@ int WINAPI WinMain(
     LPSTR,
     int)
 {
-    const bool startupMode = IsStartupMode();
+    // --------------------------------------------------------
+    // 1. Créer le mutex
+    // --------------------------------------------------------
 
-
-    // ========================================================
-    // 1. CRÉATION DU MUTEX
-    // ========================================================
-
-    HANDLE mutex = CreateMutexW(
+    g_mutex = CreateMutexW(
         nullptr,
         TRUE,
         MUTEX_NAME
     );
 
-    if (!mutex)
+    if (!g_mutex)
         return 1;
 
+    const DWORD mutexError = GetLastError();
 
-    // ========================================================
-    // 2. VÉRIFIER SI UNE INSTANCE EXISTE DÉJÀ
-    // ========================================================
+    // --------------------------------------------------------
+    // 2. Enregistrer le message inter-instance
+    // --------------------------------------------------------
 
-    if (GetLastError() == ERROR_ALREADY_EXISTS)
+    g_toggleMessage = RegisterWindowMessageW(
+        TOGGLE_MESSAGE_NAME
+    );
+
+    if (g_toggleMessage == 0)
     {
-        // Si c'est un lancement automatique avec Windows,
-        // on ne fait absolument rien.
-        if (startupMode)
+        if (mutexError != ERROR_ALREADY_EXISTS)
+            ReleaseMutex(g_mutex);
+
+        CloseHandle(g_mutex);
+        return 1;
+    }
+
+    // --------------------------------------------------------
+    // 3. Une instance existe déjà
+    // --------------------------------------------------------
+
+    if (mutexError == ERROR_ALREADY_EXISTS)
+    {
+        HWND existingWindow = nullptr;
+
+        // Attendre que la fenêtre de l'instance existante
+        // soit disponible.
+        for (int i = 0; i < 100; ++i)
         {
-            CloseHandle(mutex);
-            return 0;
+            existingWindow = FindWindowW(
+                WINDOW_CLASS_NAME,
+                nullptr
+            );
+
+            if (existingWindow)
+                break;
+
+            Sleep(10);
         }
-
-
-        // Sinon, il s'agit d'un double-clic normal.
-        // On demande à l'instance existante de basculer
-        // les icônes.
-
-        HWND existingWindow = FindWindowW(
-            WINDOW_CLASS_NAME,
-            nullptr
-        );
 
         if (existingWindow)
         {
             PostMessageW(
                 existingWindow,
-                GetToggleMessage(),
+                g_toggleMessage,
                 0,
                 0
             );
         }
 
-        CloseHandle(mutex);
-
+        CloseHandle(g_mutex);
         return 0;
     }
 
-
-    // ========================================================
-    // 3. CRÉATION DE LA CLASSE DE FENÊTRE
-    // ========================================================
+    // --------------------------------------------------------
+    // 4. Enregistrer la classe de fenêtre
+    // --------------------------------------------------------
 
     WNDCLASSW windowClass{};
 
@@ -279,25 +508,25 @@ int WINAPI WinMain(
 
     if (!RegisterClassW(&windowClass))
     {
-        CloseHandle(mutex);
+        ReleaseMutex(g_mutex);
+        CloseHandle(g_mutex);
         return 1;
     }
 
-
-    // ========================================================
-    // 4. CRÉATION D'UNE FENÊTRE INVISIBLE
-    // ========================================================
+    // --------------------------------------------------------
+    // 5. Créer une fenêtre initialement invisible
+    // --------------------------------------------------------
 
     HWND hwnd = CreateWindowExW(
-        0,
+        WS_EX_TOOLWINDOW,
         WINDOW_CLASS_NAME,
-        L"Toggle Desktop Icons",
-        0,
-        0,
-        0,
-        0,
-        0,
-        HWND_MESSAGE,
+        L"Configuration du raccourci",
+        WS_OVERLAPPEDWINDOW,
+        CW_USEDEFAULT,
+        CW_USEDEFAULT,
+        500,
+        180,
+        nullptr,
         nullptr,
         hInstance,
         nullptr
@@ -305,65 +534,72 @@ int WINAPI WinMain(
 
     if (!hwnd)
     {
-        CloseHandle(mutex);
+        ReleaseMutex(g_mutex);
+        CloseHandle(g_mutex);
         return 1;
     }
 
+    // --------------------------------------------------------
+    // 6. Charger le raccourci sauvegardé
+    // --------------------------------------------------------
 
-    // ========================================================
-    // 5. ENREGISTREMENT DU RACCOURCI
-    // ========================================================
+    UINT modifiers = DEFAULT_HOTKEY_MODIFIERS;
+    UINT key = DEFAULT_HOTKEY_KEY;
 
-    if (!RegisterHotKey(
-        hwnd,
-        HOTKEY_ID,
-        HOTKEY_MODIFIERS,
-        HOTKEY_KEY))
+    LoadHotkey(modifiers, key);
+
+    // --------------------------------------------------------
+    // 7. Essayer d'enregistrer le raccourci
+    // --------------------------------------------------------
+
+    if (!RegisterDesktopHotkey(hwnd, modifiers, key))
     {
-        DestroyWindow(hwnd);
-        CloseHandle(mutex);
+        // Le raccourci est indisponible :
+        // demander à l'utilisateur d'en choisir un autre.
 
-        return 1;
+        SetConfigurationText(
+            L"Le raccourci clavier est indisponible.\n\n"
+            L"Maintiens Ctrl, Alt, Shift ou Windows, "
+            L"puis appuie sur une autre touche.\n\n"
+            L"Appuie sur Echap pour quitter."
+        );
+
+        ShowWindow(hwnd, SW_SHOW);
+        UpdateWindow(hwnd);
+        SetForegroundWindow(hwnd);
     }
 
-
-    // ========================================================
-    // 6. DOUBLE-CLIC NORMAL
-    // ========================================================
-
-    // Si le programme n'a PAS été lancé avec --startup,
-    // alors il s'agit d'un lancement manuel.
-    //
-    // On bascule donc les icônes.
-
-    if (!startupMode)
-    {
-        ToggleDesktopIcons();
-    }
-
-
-    // ========================================================
-    // 7. BOUCLE PRINCIPALE
-    // ========================================================
+    // --------------------------------------------------------
+    // 8. Boucle principale
+    // --------------------------------------------------------
 
     MSG msg{};
 
-    while (GetMessageW(
-        &msg,
-        nullptr,
-        0,
-        0))
+    while (true)
     {
+        BOOL result = GetMessageW(
+            &msg,
+            nullptr,
+            0,
+            0
+        );
+
+        if (result <= 0)
+            break;
+
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
     }
 
+    // --------------------------------------------------------
+    // 9. Nettoyage
+    // --------------------------------------------------------
 
-    // ========================================================
-    // 8. NETTOYAGE
-    // ========================================================
+    if (IsWindow(hwnd))
+        DestroyWindow(hwnd);
 
-    CloseHandle(mutex);
+    ReleaseMutex(g_mutex);
+    CloseHandle(g_mutex);
 
     return 0;
 }
