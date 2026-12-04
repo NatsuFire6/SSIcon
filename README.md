@@ -1,5 +1,10 @@
 # 🖥️ SSIcon — Switch Show Icons
 
+[🇫🇷 Français](#-français) | [🇬🇧 English](#-english)
+
+---
+
+# 🇫🇷 Français
 **SSIcon** est une petite application Windows développée en C++ qui permet de masquer ou d'afficher rapidement les icônes du bureau Windows grâce à un raccourci clavier global.
 
 Plus besoin de faire un clic droit sur le bureau, d'ouvrir le menu *Affichage*, puis de sélectionner *Afficher les éléments du bureau*. Une simple combinaison de touches suffit !
@@ -130,3 +135,113 @@ Aucun historique de frappe n'est enregistré.
 ---
 
 **SSIcon — Un bureau propre en un raccourci clavier.**
+
+---
+
+# 🇬🇧 English
+
+## Overview
+
+**SSIcon (Switch Show Icons)** is a small Windows application that allows you to show or hide desktop icons using a global keyboard shortcut.
+
+It runs in the background and lets you keep your desktop clean in seconds, without having to navigate through Windows context menus.
+
+## Features
+
+- Show or hide Windows desktop icons.
+- Use a global keyboard shortcut, even when another application is active.
+- Customize the shortcut if the default one is already in use.
+- Save the custom shortcut across Windows restarts.
+- Prevent multiple instances of the application from running simultaneously.
+- Run quietly in the background.
+
+## Usage
+
+### First launch
+
+When started for the first time, SSIcon runs in the background and attempts to register the default keyboard shortcut:
+
+**`Ctrl + Alt + D`**
+
+The first launch does not show or hide the desktop icons. It only starts the application and registers the shortcut.
+
+### Using the shortcut
+
+Once the application is running, press:
+
+**`Ctrl + Alt + D`**
+
+The desktop icons will alternate between visible and hidden.
+
+The shortcut works even while you are using another application.
+
+### Launching the application multiple times
+
+If SSIcon is already running, launching the program again directly triggers the show/hide action.
+
+A second application instance will not be created.
+
+### Customizing the shortcut
+
+If the default shortcut is already being used by another application, SSIcon opens a configuration window.
+
+1. Hold the desired modifier keys (`Ctrl`, `Alt`, `Shift` or `Windows`).
+2. Press the desired main key.
+3. The new shortcut is saved automatically.
+
+To exit without configuring a shortcut, press `Escape` or close the window.
+
+Your custom shortcut will be saved for future launches.
+
+## Starting automatically with Windows
+
+To launch SSIcon automatically when Windows starts:
+
+1. Press `Win + R`.
+2. Enter `shell:startup`.
+3. Press Enter to open the Startup folder.
+4. Create a shortcut to `SSIcon.exe` inside this folder.
+
+SSIcon will now start automatically every time Windows boots.
+
+**Important:** automatic startup only launches the application in the background. It does not hide the desktop icons.
+
+## Configuration
+
+The custom keyboard shortcut is saved in:
+
+`%APPDATA%\ToggleDesktopIcons.ini`
+
+This file is automatically created or updated by the application.
+
+## Technologies used
+
+- **Language:** C++
+- **API:** Windows API (Win32)
+- **Keyboard shortcuts:** `RegisterHotKey`
+- **Instance management:** Windows Mutex
+- **Build system:** CMake
+- **Compiler:** MinGW / GCC
+
+## Building the project
+
+The project can be built using **CLion** and **CMake**.
+
+1. Open the project in CLion.
+2. Select the `Release` configuration.
+3. Run `Build > Rebuild`.
+4. Find `SSIcon.exe` in the build output directory.
+
+**Required operating system:** Windows.
+
+## Privacy
+
+SSIcon only uses the Windows `RegisterHotKey` API to monitor its assigned keyboard shortcut.
+
+- The application does not capture keystrokes entered in other software.
+- No typing history is recorded.
+- Only the configured shortcut is used to trigger the action.
+
+---
+
+*SSIcon — A clean desktop, one keyboard shortcut away.*
